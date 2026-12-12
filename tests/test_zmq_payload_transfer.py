@@ -559,6 +559,7 @@ async def test_put_with_corrupt_ack_does_not_overwrite_subsequent_write(monkeypa
     pool = ZMQSocketPool(MagicMock(), "manager", "put_get_socket", maxsize=1)
     monkeypatch.setattr(pool, "_connect", MagicMock(return_value=socket))
     manager = AsyncSimpleStorageManager.__new__(AsyncSimpleStorageManager)
+    manager._compression = None
     manager.storage_manager_id = "manager"
     manager.storage_unit_infos = {peer.id: peer}
     manager._payload_peers = {peer.id: unit.get_payload_peer_info()}
@@ -768,6 +769,7 @@ async def test_invalid_zmq_endpoint_port_fails_once_without_retry_or_diagnosis()
     pool._connect = connect_spy  # type: ignore[method-assign]
 
     manager = AsyncSimpleStorageManager.__new__(AsyncSimpleStorageManager)
+    manager._compression = None
     manager.storage_manager_id = "manager"
     manager.storage_unit_infos = {"bad_unit": bad_info}
     manager._payload_peers = {"bad_unit": PayloadPeerInfo("zmq", bad_info)}

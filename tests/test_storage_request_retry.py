@@ -48,6 +48,7 @@ def _manager(with_unit: bool = True, transfer: MagicMock | None = None) -> Async
     manager.storage_unit_infos = {}
     manager._payload_peers = {}
     manager.config = {}
+    manager._compression = None
     if with_unit:
         info = ZMQServerInfo(
             role=Role.STORAGE,

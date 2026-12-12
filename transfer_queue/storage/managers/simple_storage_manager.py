@@ -195,8 +195,6 @@ class AsyncSimpleStorageManager(StorageManager):
     instances using ZMQ communication and dynamic socket management.
     """
 
-    _compression: TensorCompression | None = None
-
     def __init__(
         self,
         controller_info: ZMQServerInfo,
@@ -204,8 +202,7 @@ class AsyncSimpleStorageManager(StorageManager):
         zmq_context: zmq.asyncio.Context | None = None,
     ):
         compression = config.get("compression") or {}
-        if compression.get("enabled", False):
-            self._compression = TensorCompression(compression)
+        self._compression = TensorCompression(compression) if compression.get("enabled", False) else None
         super().__init__(controller_info, config, zmq_context=zmq_context)
         # Storage-unit RPC, on whichever context the base class settled on.
         self.storage_rpc_pool = ZMQSocketPool(
