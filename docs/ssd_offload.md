@@ -11,7 +11,8 @@ use while preserving the existing TransferQueue APIs.
 SSD offload is available only with the `SimpleStorage` backend. Placement is
 decided for each field value in each sample. Values whose encoded size is at
 or above the configured threshold are stored on SSD; smaller values remain in
-memory.
+memory. If you also enable [zstd compression](compression.md), SimpleStorage
+applies the SSD threshold to the encoded size after compression.
 
 SSD offload is temporary storage, not durable storage. `CLEAR` operations and
 `tq.close()` remove offloaded data. Use a checkpoint when data must survive a

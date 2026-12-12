@@ -28,6 +28,7 @@ from omegaconf import DictConfig
 from tensordict import NonTensorStack, TensorDict
 
 from transfer_queue.metadata import BatchMeta, extract_field_schema
+from transfer_queue.storage.compression import TensorCompression, is_compressed, restore_columns
 from transfer_queue.storage.exceptions import StorageKeyNotFoundError
 from transfer_queue.storage.managers.base import StorageManager, StorageManagerFactory
 from transfer_queue.storage.payload_transfer import (
@@ -194,12 +195,17 @@ class AsyncSimpleStorageManager(StorageManager):
     instances using ZMQ communication and dynamic socket management.
     """
 
+    _compression: TensorCompression | None = None
+
     def __init__(
         self,
         controller_info: ZMQServerInfo,
         config: DictConfig,
         zmq_context: zmq.asyncio.Context | None = None,
     ):
+        compression = config.get("compression") or {}
+        if compression.get("enabled", False):
+            self._compression = TensorCompression(compression)
         super().__init__(controller_info, config, zmq_context=zmq_context)
         # Storage-unit RPC, on whichever context the base class settled on.
         self.storage_rpc_pool = ZMQSocketPool(
@@ -671,6 +677,9 @@ class AsyncSimpleStorageManager(StorageManager):
         target_storage_unit: str,
         data_parser: Callable[[Any], Any] | None = None,
     ):
+        # Parsers receive the original batched columns on the storage unit.
+        if self._compression is not None and data_parser is None:
+            storage_data = await asyncio.to_thread(self._compression.compress, storage_data)
         # Parser-backed puts are not replayed: the public API does not constrain parser side effects.
         await self._request_payload(
             target_storage_unit,
@@ -838,7 +847,10 @@ class AsyncSimpleStorageManager(StorageManager):
             },
             max_attempts=1 if data_parser is not None else TQ_SIMPLE_STORAGE_MAX_ATTEMPTS,
         )
-        return fields, reply.payload
+        columns = reply.payload
+        if columns is not None and any(is_compressed(v) for values in columns.values() for v in values):
+            columns = await asyncio.to_thread(restore_columns, columns)
+        return fields, columns
 
     async def clear_data(self, metadata: BatchMeta, fields: list[str] | None = None) -> None:
         """Clear data in remote StorageUnit.

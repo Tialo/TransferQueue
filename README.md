@@ -83,7 +83,7 @@ This class encapsulates the core interaction logic within the TransferQueue syst
 
 Currently, we support the following storage backends:
 
-- SimpleStorage: Distributed CPU storage built on a pluggable `PayloadTransfer` transport layer (defaulting to ZMQ), with optional [local SSD offload](docs/ssd_offload.md), storage-side parsing and updates, and shared fields. It is the default backend and needs no external storage service.
+- SimpleStorage: Distributed CPU storage built on a pluggable `PayloadTransfer` transport layer (defaulting to ZMQ), with optional [zstd compression](docs/compression.md), [local SSD offload](docs/ssd_offload.md), storage-side parsing and updates, and shared fields. It is the default backend and needs no external storage service.
 - [Yuanrong](https://gitee.com/openeuler/yuanrong-datasystem) ([usage guide](docs/storage_backends/openyuanrong_datasystem.md), beta, [#PR107](https://github.com/TransferQueue/TransferQueue/pull/107), [#PR96](https://github.com/TransferQueue/TransferQueue/pull/96)): An Ascend native data system that provides hierarchical storage interfaces including HBM/DRAM/SSD.
 - [MooncakeStore](https://github.com/kvcache-ai/Mooncake) ([GDR guide](docs/storage_backends/mooncake_gdr.md), beta, [#PR162](https://github.com/TransferQueue/TransferQueue/pull/162)): A high-performance, KV-based hierarchical storage supporting host RDMA, GPUDirect RDMA (GDR), and SSD offload.
 
@@ -361,6 +361,7 @@ transfer_queue/
 └── storage/
     ├── __init__.py
     ├── simple_storage.py                 # Default distributed storage backend (SimpleStorageUnit)
+    ├── compression.py                    # SimpleStorage tensor compression
     ├── exceptions.py                     # Shared storage-layer exceptions
     ├── bootstrap/                        # Backend lifecycle bootstrap providers
     │   ├── __init__.py

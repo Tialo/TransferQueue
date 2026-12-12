@@ -36,6 +36,12 @@ backend:
     # Payload backend discovery information (automatically generated during init)
     payload_peers: null
 
+    # Lossless zstd compression of CPU tensors, including tensors in sample dictionaries.
+    compression:
+      enabled: false
+      fields: null  # All fields, or a list such as [multi_modal_inputs].
+      threshold_bytes: 65536  # Minimum size per tensor in one sample.
+
     # SSD offload stores large field values on local SSD to reduce long-lived host-memory use.
     # See docs/ssd_offload.md for configuration and cleanup details.
     ssd_offload:

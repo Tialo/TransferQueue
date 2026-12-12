@@ -35,17 +35,18 @@ from transfer_queue.utils.zmq_utils import ZMQMessage, ZMQRequestType, ZMQServer
 
 
 @pytest_asyncio.fixture
-async def live_storage_manager(monkeypatch):
+async def live_storage_manager(monkeypatch, request):
     """Run a controller and storage unit locally, recording replies at the real ZMQ boundary."""
     monkeypatch.setattr("transfer_queue.controller.get_node_ip_address", lambda: "127.0.0.1")
     monkeypatch.setattr("transfer_queue.storage.simple_storage.get_node_ip_address", lambda: "127.0.0.1")
     with ExitStack() as cleanup:
         controller = TransferQueueController.__ray_metadata__.modified_class()
         cleanup.callback(controller.shutdown)
-        unit = SimpleStorageUnit.__ray_metadata__.modified_class({})
+        config = getattr(request, "param", {})
+        unit = SimpleStorageUnit.__ray_metadata__.modified_class(config)
         cleanup.callback(unit.shutdown)
         manager = AsyncSimpleStorageManager(
-            controller.get_zmq_server_info(), {"zmq_info": {unit.storage_unit_id: unit.get_zmq_server_info()}}
+            controller.get_zmq_server_info(), {**config, "zmq_info": {unit.storage_unit_id: unit.get_zmq_server_info()}}
         )
         cleanup.callback(manager.close)
         replies = defaultdict(list)
@@ -57,6 +58,65 @@ async def live_storage_manager(monkeypatch):
 
         monkeypatch.setattr(unit, "_send_multipart_reply", record_reply)
         yield controller, manager, unit, replies
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "live_storage_manager", [{"compression": {"enabled": True, "fields": ["images"]}}], indirect=True
+)
+async def test_compressed_checkpoint_preserves_mixed_rows(live_storage_manager, tmp_path):
+    controller, manager, _, _ = live_storage_manager
+    pixels = torch.ones(128, 256, dtype=torch.bfloat16).t()
+    pixels[0, 0] = -0.0
+    small = torch.zeros(8192, dtype=torch.float32)
+    noise = torch.randint(256, (65536,), dtype=torch.uint8, generator=torch.Generator().manual_seed(0))
+    images = NonTensorStack({"pixels": pixels, "small": small}, {"pixels": noise})
+    data = TensorDict({"images": images, "excluded": NonTensorStack(pixels.clone(), None)}, batch_size=2)
+    meta = controller.get_metadata(list(data.keys()), "train", mode="insert", batch_size=2)
+    await manager.put_data(data, meta)
+    await manager.save_checkpoint(str(tmp_path))
+    size = next(tmp_path.rglob("*.pkl")).stat().st_size
+    # The excluded field, small tensor and incompressible row should account for nearly all the bytes.
+    raw = pixels.nbytes + small.nbytes + noise.nbytes
+    assert raw <= size < raw + pixels.nbytes // 2
+    assert data["images"][0]["pixels"] is pixels
+
+    await manager.clear_data(meta)
+    await manager.load_checkpoint(str(tmp_path))
+    reader = AsyncSimpleStorageManager(controller.get_zmq_server_info(), {"zmq_info": manager.config["zmq_info"]})
+    try:
+        result = await reader.get_data(meta)
+        assert torch.equal(result["images"][1]["pixels"], noise)
+        assert torch.equal(result["excluded"][0], pixels)
+        restored = result["images"][0]
+        assert torch.equal(restored["small"], small)
+        assert restored["pixels"].dtype == pixels.dtype
+        assert torch.equal(restored["pixels"].view(torch.uint8), pixels.contiguous().view(torch.uint8))
+    finally:
+        reader.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("live_storage_manager", [{"compression": {"enabled": True}}], indirect=True)
+async def test_compressed_rows_expose_tensors_to_parsers_and_merges(live_storage_manager, tmp_path):
+    controller, manager, _, _ = live_storage_manager
+    meta = controller.get_metadata(["tokens"], "train", mode="insert", batch_size=1)
+    data = TensorDict({"tokens": torch.ones(1, 8192, dtype=torch.int64)}, batch_size=1)
+    await manager.put_data(data, meta)
+    await manager.save_checkpoint(str(tmp_path))
+    assert next(tmp_path.rglob("*.pkl")).stat().st_size < data["tokens"].nbytes // 2
+    index = meta.global_indexes[0]
+    dump = await manager.dump_rows_by_index(str(tmp_path / "dump"), {index: ["tokens"]})
+    dtype, shape = dump["row_schema"][index]["tokens"]
+    assert dtype == torch.int64 and tuple(shape) == data["tokens"][0].shape
+
+    parsed = await manager.get_data(meta, data_parser=lambda batch, _: {"tokens": [batch["tokens"][0].sum()]})
+    assert parsed["tokens"].item() == 8192
+
+    plan = {"tokens": {"held": [True], "dtype": torch.int64, "is_non_tensor": False}}
+    await manager.update_data(meta, data, torch.add, plan)
+    merged = await manager.get_data(meta)
+    assert torch.equal(merged["tokens"][0], data["tokens"][0] * 2)
 
 
 @pytest.mark.asyncio

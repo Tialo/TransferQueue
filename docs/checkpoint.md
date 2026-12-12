@@ -130,6 +130,10 @@ tq.save_checkpoint / tq.load_checkpoint
                               └── ...
 ```
 
+SimpleStorage checkpoints retain [zstd-compressed tensors](compression.md).
+You can turn compression off before restoring them. All readers must run a
+TransferQueue version that supports compression.
+
 Both the controller and each storage unit write their data directly to disk from within their own processes. The ZMQ RPC carries only the target file path and an ACK, not the payload — this avoids routing large tensors through the Ray object store. With SSD offload enabled, each `su_*.pkl` stores in-memory values plus an `ssd_index` of plain metadata dictionaries; SSD-backed values are copied unchanged into the adjacent `.blobs` directory. Save and load therefore do not materialize the full SSD tier in host memory.
 
 ## Save Order and Consistency

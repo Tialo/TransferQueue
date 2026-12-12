@@ -52,6 +52,7 @@ import ray
 import torch
 import zmq
 
+from transfer_queue.storage.compression import restore, restore_columns
 from transfer_queue.storage.exceptions import StorageKeyNotFoundError as StorageKeyNotFoundError
 from transfer_queue.storage.payload_transfer import (
     Operation,
@@ -292,7 +293,7 @@ class StorageUnitData:
             old_values = self.get_data([field], [global_indexes[i] for i in present])[field] if present else []
             values = list(new_values)
             for i, old in zip(present, old_values, strict=True):
-                values[i] = merge_fn(old, new_values[i])
+                values[i] = merge_fn(restore(old), new_values[i])
             if column["is_non_tensor"] is not None:
                 for value in values:
                     _check_value_type(field, value, not column["is_non_tensor"], column["dtype"])
@@ -1163,7 +1164,7 @@ class SimpleStorageUnit:
                     with self._storage_lock:
                         result = self.storage_data.get_data(fields, indexes)
                     if (parser := params.get("data_parser")) is not None:
-                        result = _apply_data_parser(result, parser, params.get("parser_args"))
+                        result = _apply_data_parser(restore_columns(result), parser, params.get("parser_args"))
                     return PayloadReply(payload=result)
                 if operation == Operation.PUT:
                     if data is None:
@@ -1443,7 +1444,8 @@ class SimpleStorageUnit:
             with open(path, "wb") as f:
                 for index in sorted(fields_by_index):
                     # Reused global indexes can retain fields no longer present in metadata.
-                    fields = {name: self.storage_data.field_data[name][index] for name in fields_by_index[index]}
+                    columns = self.storage_data.get_data(fields_by_index[index], [index])
+                    fields = {name: restore(values[0]) for name, values in columns.items()}
                     # Controller metadata can trail the stored values, so report what each
                     # row actually holds; only type metadata leaves the unit.
                     row_schema[index] = {
